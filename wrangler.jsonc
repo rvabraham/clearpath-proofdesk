@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "clearpath-proofdesk",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-04-23",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "proofdesk.wysdm.ai", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "clearpath-proofdesk",
+      "database_id": "8995e1fd-469f-48d3-9fb8-1644fcccba4d",
+      "migrations_dir": "./migrations"
+    }
+  ]
+}

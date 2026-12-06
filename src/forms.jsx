@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { preflight, getApprovalBlockers } from './engine/index.mjs'
-import { Chip, day } from './panels.jsx'
+import { day } from './review.jsx'
 import { products, contentForRevision } from './review-model.mjs'
 
-export function DecisionComposer({ mode, campaign, version, cancel, submit, error, disabled }) {
+export function DecisionComposer({ mode, campaign, version, cancel, submit, error, disabled, value, onChange }) {
   const input = useRef(null)
   const approve = mode === 'approve'
   useEffect(() => {
@@ -11,24 +11,23 @@ export function DecisionComposer({ mode, campaign, version, cancel, submit, erro
   }, [])
   function onSubmit(event) {
     event.preventDefault()
-    submit(new FormData(event.currentTarget).get('note').trim())
+    const note = input.current.value.trim()
+    if (!note) {
+      input.current.setCustomValidity('Enter a decision note.')
+      input.current.reportValidity()
+      return
+    }
+    submit(note)
   }
-  return <form className="composer-card is-open" aria-label={approve ? 'Confirm approval' : 'Request change'} onSubmit={onSubmit}>
-    <div className="composer-head">
-      <label htmlFor="decision-note" className="composer-title">
-        {approve ? `Approve v${version.number} · ${campaign.reviewer}` : `Request change for v${version.number} · Assigned to ${campaign.owner}`}
-      </label>
-      <button className="btn btn-muted compact" type="button" onClick={cancel} aria-label="Close decision composer">Esc</button>
-    </div>
+  return <form className="decision-form" aria-label={approve ? 'Confirm approval' : 'Request change'} onSubmit={onSubmit}>
+    <label htmlFor="decision-note">{approve ? `Approval rationale for v${version.number}` : `Change for ${campaign.owner} · v${version.number}`}</label>
     <textarea ref={input} className="composer-textarea" id="decision-note" name="note" required maxLength={2000}
-      placeholder={approve ? 'Describe what you verified and why this exact version is ready.' : 'Describe what must change and the requirement or source it should match.'} />
+      defaultValue={value} onChange={event => { event.target.setCustomValidity(''); onChange(event.target.value) }}
+      placeholder={approve ? 'What did you verify?' : 'What needs to change?'} />
     {error && <p className="form-error" role="alert">{error.message}</p>}
-    <div className="composer-actions">
-      <span className="panel-sub">{approve ? `Approval applies only to this version. Edits require a new decision.` : 'Records a revision request and returns this campaign to its owner.'}</span>
-      <div className="button-pair">
-        <button className="btn btn-secondary" type="button" onClick={cancel}>Cancel</button>
-        <button className="btn btn-primary" disabled={disabled}>{approve ? `Confirm approval of v${version.number}` : 'Send change request'}</button>
-      </div>
+    <div className="button-pair form-actions">
+      <button className="btn btn-secondary" type="button" onClick={cancel}>Cancel</button>
+      <button className="btn btn-primary" disabled={disabled}>{approve ? `Confirm approval of v${version.number}` : 'Send change request'}</button>
     </div>
   </form>
 }
@@ -52,12 +51,12 @@ export function SubmissionForm({ workspace, campaign, version, error, disabled, 
     }
   }
   return <form className="submission-form" onSubmit={onSubmit}>
-    {campaign ? <div className="source-excerpt">
+    {campaign ? <div className="form-note">
       <strong>{campaign.owner} · Editing v{version.number}</strong>
       <p>{version.decision?.outcome === 'changes-requested' ? version.decision.note : `Submitting will create v${version.number + 1} without an approval.`}</p>
-    </div> : <div className="diff-grid">
-      <label>Campaign title<input className="control" name="title" maxLength={120} required autoFocus placeholder="e.g. Harbor spring campaign" /></label>
-      <label>Marketer or affiliate<input className="control" name="owner" maxLength={80} required placeholder="Your demo name" /></label>
+    </div> : <div className="form-grid">
+      <label>Campaign title<input className="control" name="title" maxLength={120} required autoFocus /></label>
+      <label>Marketer or affiliate<input className="control" name="owner" maxLength={80} required /></label>
       <label>Product<select className="control" value={product} onChange={event => { setProduct(event.target.value); setField('evidenceIds', []) }}>
         {Object.entries(products).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select></label>
@@ -68,11 +67,11 @@ export function SubmissionForm({ workspace, campaign, version, error, disabled, 
     <label>Headline<input className="control" name="headline" required maxLength={200} value={content.headline}
       onChange={event => setField('headline', event.target.value)} autoFocus={Boolean(campaign)} /></label>
     <label>Body copy<textarea className="composer-textarea" name="body" required maxLength={4000} value={content.body} onChange={event => setField('body', event.target.value)} /></label>
-    <label>Disclosure <span className="panel-sub">(optional)</span><textarea className="composer-textarea" name="disclosure" maxLength={2500} value={content.disclosure} onChange={event => setField('disclosure', event.target.value)} /></label>
+    <label><span>Disclosure <span className="subtle">(optional)</span></span><textarea className="composer-textarea" name="disclosure" maxLength={2500} value={content.disclosure} onChange={event => setField('disclosure', event.target.value)} /></label>
     <fieldset className="evidence-picker">
       <legend>Source evidence</legend>
-      <p className="panel-sub">Choose a source from the synthetic vault. You can submit without a source, but approval stays blocked.</p>
-      {!documents.length && <p className="panel-sub">There are no sources for this product.</p>}
+      <p className="subtle">Optional for submission, required for approval.</p>
+      {!documents.length && <p className="subtle">No sources for this product.</p>}
       {documents.map(document => {
         const checked = content.evidenceIds.includes(document.id)
         const expired = document.expiresOn < workspace.demoDate
@@ -81,16 +80,16 @@ export function SubmissionForm({ workspace, campaign, version, error, disabled, 
             setField('evidenceIds', event.target.checked ? [...content.evidenceIds, document.id] : content.evidenceIds.filter(id => id !== document.id))
           } />
           <span>{document.title}<small>{document.reference} · Expires {day(document.expiresOn)}</small></span>
-          <Chip tone={expired ? 'blocked' : 'neutral'}>{expired ? 'Expired' : 'Vault source'}</Chip>
+          {expired && <span className="finding-label">Expired</span>}
         </label>
       })}
     </fieldset>
-    {preview !== null && <div className="source-excerpt">
+    {preview !== null && <div className="form-note">
       <strong>Preflight preview</strong>
       {preview.length ? <ul>{preview.map(item => <li key={item.id}><strong>{item.title}:</strong> {item.detail}</li>)}</ul>
-        : <p>No deterministic blockers found. A reviewer still decides.</p>}
+        : <p>No blocking findings.</p>}
     </div>}
-    <label>Submission note <span className="panel-sub">(optional)</span><textarea className="composer-textarea" name="note" maxLength={2000} /></label>
+    <label><span>Submission note <span className="subtle">(optional)</span></span><textarea className="composer-textarea" name="note" maxLength={2000} /></label>
     {error && <p className="form-error" role="alert">{error.message}</p>}
     <div className="button-pair form-actions">
       <button className="btn btn-secondary" type="button" onClick={cancel}>Cancel</button>

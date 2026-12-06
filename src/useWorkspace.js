@@ -42,6 +42,17 @@ export function useWorkspace() {
   }, [refresh, run])
 
   useEffect(() => {
+    const joinOnHashChange = () => {
+      if (operation.current) return
+      const token = consumeJoinToken()
+      if (token !== null) run('join', () => joinWorkspace(token))
+    }
+    if (pending === null) joinOnHashChange()
+    window.addEventListener('hashchange', joinOnHashChange)
+    return () => window.removeEventListener('hashchange', joinOnHashChange)
+  }, [pending, run])
+
+  useEffect(() => {
     const refreshOnFocus = () => {
       if (latest.current) run('refresh', loadWorkspace, { background: true })
     }

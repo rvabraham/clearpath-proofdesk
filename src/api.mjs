@@ -12,7 +12,7 @@ async function request(path = '', { method = 'GET', data, signal } = {}) {
     response = await fetch(`/api/workspace${path}`, {
       method,
       signal,
-      credentials: 'same-origin',
+      credentials: 'omit',
       ...(data === undefined ? {} : {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -40,35 +40,9 @@ async function request(path = '', { method = 'GET', data, signal } = {}) {
   return result
 }
 
-const modeSuffix = mode => mode === 'sample' ? '?mode=sample' : mode && mode !== 'private' ? `?${new URLSearchParams({ teamId: mode })}` : ''
+const modeSuffix = mode => mode === 'sample' ? '?mode=sample' : ''
 export const loadWorkspace = (signal, mode) => request(modeSuffix(mode), { signal })
 export const sendAction = (revision, action, mode) => request(`/actions${modeSuffix(mode)}`, { method: 'POST', data: { revision, action } })
-export const shareWorkspace = mode => request(`/share${modeSuffix(mode)}`, { method: 'POST' })
-export const joinWorkspace = (token) => request('/join', { method: 'POST', data: { token } })
-
-export function workspaceMode() {
-  const query = new URLSearchParams(window.location.search)
-  return query.get('mode') === 'sample' ? 'sample' : query.get('teamId') || 'private'
-}
-
-export function setWorkspaceMode(mode) {
-  const url = new URL(window.location.href)
-  url.searchParams.delete('mode')
-  url.searchParams.delete('teamId')
-  if (mode === 'sample') url.searchParams.set('mode', 'sample')
-  else if (mode !== 'private') url.searchParams.set('teamId', mode)
-  window.history.replaceState(window.history.state, '', url)
-}
-
-export function consumeJoinToken(location = window.location, history = window.history) {
-  const hash = new URLSearchParams(location.hash.slice(1))
-  if (!hash.has('join')) return null
-  const token = hash.get('join')
-  hash.delete('join')
-  history.replaceState(history.state, '', `${location.pathname}${location.search}${hash.size ? `#${hash}` : ''}`)
-  return token
-}
-
-export function makeShareUrl(token, origin = window.location.origin) {
-  return `${origin}/#${new URLSearchParams({ join: token })}`
+export function workspaceMode(search = window.location.search) {
+  return new URLSearchParams(search).get('mode') === 'sample' ? 'sample' : 'shared'
 }

@@ -4,7 +4,7 @@ Proofdesk compares submitted marketing text with supported terms parsed from a s
 
 ## What to enter
 
-1. Sign in with a passkey and open your team. Enter the headline, body and disclosure as text. Choose the financial product and channel. If available, upload the creative original alongside its transcribed copy.
+1. Open the shared workspace. Enter the headline, body and disclosure as text. Choose the financial product and channel. If available, upload the creative original alongside its transcribed copy. Use only material you are willing and authorized to make public.
 2. Give the evidence a title and a precise pointer, such as a document code, page, section, or permitted public URL. Supply a short source excerpt and its issue and effective dates. Enter an expiry date only if the source states one. Review the candidate terms and their quotes. Do not add an APR you inferred from an interest rate.
 3. Attach the source to the submitted version. Compare the findings against the original source. A reviewer can record a finding with an exact claim quote, source passage, and location. Request any correction, then confirm the source and approve only the version actually reviewed. If the version has a creative original, the reviewer must confirm they examined it.
 
@@ -19,7 +19,7 @@ Proofdesk does not retrieve the referenced page, validate the source's authentic
 | Scanned PDF, PNG, JPEG, or WebP | Shows the original for manual reading. No OCR runs. Transcribe the relevant passage and include the page or region. If a PDF is locked, unreadable, or has no reliable text layer, use an accessible copy or transcribe the passage after inspecting the original. |
 | Creative PDF, PNG, JPEG, or WebP | A retained creative file is linked to the exact version. The reviewer checks it against the transcribed ad. The app does not score layout or automatically validate the creative. |
 
-Originals require authenticated team access and an active private file-storage binding. The archive permits up to 10 MiB per original, 30 originals per team, and 50 MiB total per team. Uploading an original does not make extracted text authoritative. Proofdesk does not import Word or Excel documents or guarantee full table extraction or layout fidelity.
+Originals are stored in D1 and visible to anyone who can open the shared workspace. Limits are 4 MiB per original, 30 originals, and 16 MiB of original bytes across the workspace. Uploading an original does not make extracted text authoritative. Proofdesk does not import Word or Excel documents or guarantee full table extraction or layout fidelity.
 
 When creating a new test, use real UTC calendar dates for the surrounding evidence window: issue two days before the test, effective one day before, and expire 30 days afterward. These dates make the fictional source current for the test; they are not effective dates of real offers. Enter dates as `YYYY-MM-DD`.
 
@@ -50,6 +50,6 @@ Rate type: Fixed
 
 ## Data safety
 
-The public example is read-only and separate from signed-in team data. Team access is controlled by membership, not by a public workspace link. A passkey identifies the account, not the person's verified real-world identity. Signing out or removing a member does not erase the team's sources, originals, or audit history.
+Anyone with the site URL can read or edit the same shared workspace, open original files, and add review decisions. No account is required, and names in the audit history are not verified. Legacy private records are not part of the shared workspace.
 
-Use these fictional cases or nonsensitive public material you are authorized to use for testing. Do not enter consumer records, signed disclosures, customer-identifying details, application documents, or other sensitive material into an unapproved deployment.
+Use these fictional cases or nonsensitive public material you are authorized to share. Do not enter consumer records, signed disclosures, customer-identifying details, application documents, or confidential material.

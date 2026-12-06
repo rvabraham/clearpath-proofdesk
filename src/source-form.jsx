@@ -3,7 +3,7 @@ import { FileUp } from 'lucide-react'
 import { sourceFactLabels as factLabels } from './source-labels.mjs'
 import { parseSourceTerms } from './engine/source-terms.mjs'
 import { products } from './review-model.mjs'
-import { DocumentUpload } from './document-ui.jsx'
+import { DocumentUpload, SharedMaterialsNotice } from './document-ui.jsx'
 
 const provenance = [['title', 'Source title', 160], ['reference', 'Document or section reference', 200]]
 const dates = [['issuedOn', 'Issued on'], ['effectiveOn', 'Effective on'], ['expiresOn', 'Expires on']]
@@ -17,9 +17,8 @@ const examples = {
 const showValue = (key, value) => /apr|interestRate/i.test(key) ? `${value}%` : key === 'annualFee' ? `$${value}`
   : key.endsWith('Months') ? `${value} months` : key.endsWith('Years') ? `${value} years` : String(value)
 
-export function SourceForm({ product: fixedProduct, actor: initialActor, error, busy, save, cancel, teamId }) {
+export function SourceForm({ product: fixedProduct, error, busy, save, cancel }) {
   const [product, setProduct] = useState(fixedProduct || 'mortgage')
-  const [actor, setActor] = useState(initialActor || '')
   const [sourceText, setText] = useState('')
   const [file, setFile] = useState(null)
   const [values, setValues] = useState({})
@@ -57,7 +56,7 @@ export function SourceForm({ product: fixedProduct, actor: initialActor, error, 
 
   function toPreview(event) {
     event.preventDefault()
-    if (!actor.trim() || !values.title?.trim() || !values.reference?.trim() || !sourceText.trim()) {
+    if (!values.title?.trim() || !values.reference?.trim() || !sourceText.trim()) {
       setProblem('Enter the source details and supporting excerpt.')
       return
     }
@@ -74,7 +73,6 @@ export function SourceForm({ product: fixedProduct, actor: initialActor, error, 
 
   const content = () => ({
     type: 'create-source',
-    actor: actor.trim(),
     evidence: {
       title: values.title.trim(), product, reference: values.reference.trim(),
       issuedOn: values.issuedOn, effectiveOn: values.effectiveOn, expiresOn: values.expiresOn || null,
@@ -113,13 +111,11 @@ export function SourceForm({ product: fixedProduct, actor: initialActor, error, 
       </div>
     </form>}
     <div hidden={step === 'preview'}><form className="submission-form" onSubmit={toPreview}>
-    <div className="form-grid">
-      <label>Product<select className="control" disabled={Boolean(fixedProduct)} value={product} onChange={event => { setProduct(event.target.value); clearImport() }}>
+    <SharedMaterialsNotice />
+    <label>Product<select className="control" aria-label="Product" disabled={Boolean(fixedProduct)} value={product} onChange={event => { setProduct(event.target.value); clearImport() }}>
         {Object.entries(products).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
-      <label>Added by<input className="control" required value={actor} maxLength={80} readOnly={Boolean(teamId)} onChange={event => setActor(event.target.value)} /></label>
-    </div>
-    <DocumentUpload teamId={teamId} label="Original source" onChange={setAttachment} onIncomplete={setAttachmentIncomplete} extract={(text, page) => {
+    <DocumentUpload label="Original source" onChange={setAttachment} onIncomplete={setAttachmentIncomplete} extract={(text, page) => {
       if (text.trim().length > textLimit) { setProblem('This page exceeds 6,000 characters. Copy the relevant lines into the excerpt instead.'); return }
       setText(text.trim())
       setMessage(`Text copied from page ${page}. Check the excerpt and add the page to the reference.`)
@@ -130,7 +126,7 @@ export function SourceForm({ product: fixedProduct, actor: initialActor, error, 
       </label></div>
       <label><span className="sr-only">Source text</span><textarea className="composer-textarea" aria-label="Source text" value={sourceText} maxLength={textLimit}
         onChange={event => { setText(event.target.value); setFile(null); clearImport() }} placeholder="Paste the relevant lines, one term per line." required /></label>
-      <p className="subtle">{file || 'TXT or CSV, read locally. Use non-confidential excerpts only (6,000 characters max).'}</p>
+      <p className="subtle">{file || 'TXT or CSV, read locally. 6,000 characters max.'}</p>
       <details className="import-format"><summary>Supported format</summary><p>Use labeled text or a two-column <code>Term,Value</code> CSV. For PDFs and scans, paste the relevant text.</p>
         <pre className="source-text">{examples[product]}</pre>
         <a href={'data:text/csv;charset=utf-8,' + encodeURIComponent('Term,Value\n' + examples[product].split('\n').map(line => line.replace(': ', ',')).join('\n'))} download="proofdesk-source.csv">Download CSV example</a></details>

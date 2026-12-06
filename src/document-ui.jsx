@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileUp } from 'lucide-react'
-import { MAX_DOCUMENT_BYTES } from './documents/formats.mjs'
 import { documentMime, documentUrl, fetchDocument, uploadDocument } from './documents/client.mjs'
 
-export function DocumentUpload({ teamId, label, onChange, extract = false, onIncomplete }) {
+const sharedLimitMiB = 4
+const sharedLimitBytes = sharedLimitMiB * 1024 * 1024
+
+export function SharedMaterialsNotice() {
+  return <p className="subtle">Anyone with the site URL can view or change these materials. Don’t add secrets or borrower data.</p>
+}
+
+export function DocumentUpload({ label, onChange, extract = false, onIncomplete }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [file, setFile] = useState(null)
@@ -36,7 +42,10 @@ export function DocumentUpload({ teamId, label, onChange, extract = false, onInc
     if (!['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(documentMime(next))) {
       setError('Choose a PDF, PNG, JPEG or WebP.'); return
     }
-    if (!next.size || next.size > MAX_DOCUMENT_BYTES) { setError('Choose a nonempty original no larger than 10 MiB.'); return }
+    if (!next.size || next.size > sharedLimitBytes) {
+      setError(`Choose a nonempty original no larger than ${sharedLimitMiB} MiB.`)
+      return
+    }
     setPending(true)
     setError('')
     setResult(null)
@@ -56,7 +65,7 @@ export function DocumentUpload({ teamId, label, onChange, extract = false, onInc
     setSaving(true)
     setError('')
     try {
-      const response = await uploadDocument(file, { teamId })
+      const response = await uploadDocument(file)
       const record = response.document
       setDocument(record)
       onChange({ documentId: record.id, checksum: record.sha256 })
@@ -64,14 +73,14 @@ export function DocumentUpload({ teamId, label, onChange, extract = false, onInc
     finally { setSaving(false) }
   }
 
-  if (!teamId) return null
   const page = result?.pages?.find(page => page.page === Number(selected))
   return <section className="import-area">
     <div className="import-heading"><h3>{label}</h3>
       <label className="btn btn-secondary file-label"><FileUp size={15} />{document ? 'Replace file' : 'Choose PDF or image'}
         <input className="sr-only" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={read} aria-label={`Choose ${label.toLowerCase()}`} disabled={pending || saving} />
       </label></div>
-    {file && <p>{file.name}{document && <span className="subtle"> · Attached</span>}</p>}
+    {file ? <p>{file.name}{document && <span className="subtle"> · Attached</span>}</p>
+      : <p className="subtle">{sharedLimitMiB} MiB max.</p>}
     {pending && <p role="status" className="subtle">Reading file locally…</p>}
     {result?.reason && <p className="subtle">{result.reason}</p>}
     {file && !pending && <div className="button-pair">
@@ -90,7 +99,7 @@ export function DocumentUpload({ teamId, label, onChange, extract = false, onInc
   </section>
 }
 
-export function DocumentViewer({ documentId, teamId, initialPage = 1 }) {
+export function DocumentViewer({ documentId, initialPage = 1 }) {
   const [blob, setBlob] = useState(null)
   const [view, setView] = useState(false)
   const [page, setPage] = useState(initialPage)
@@ -104,7 +113,7 @@ export function DocumentViewer({ documentId, teamId, initialPage = 1 }) {
     setLoading(true)
     setError('')
     try {
-      const data = await fetchDocument(documentId, { teamId })
+      const data = await fetchDocument(documentId)
       setBlob(data)
       setView(true)
     } catch (err) { setError(err.message || 'Could not open this original.') }
@@ -133,7 +142,7 @@ export function DocumentViewer({ documentId, teamId, initialPage = 1 }) {
   return <div className="document-viewer">
     <div className="button-pair">
       <button type="button" className="btn btn-secondary" onClick={open} disabled={loading}>{loading ? 'Opening…' : view ? 'Hide original' : 'View original'}</button>
-      {blob && <a className="btn btn-text" href={documentUrl(documentId, { teamId })} download>Download</a>}
+      {blob && <a className="btn btn-text" href={documentUrl(documentId)} download>Download</a>}
     </div>
     {view && (blob.type === 'application/pdf' ? <>
       {pages > 1 && <div className="button-pair">

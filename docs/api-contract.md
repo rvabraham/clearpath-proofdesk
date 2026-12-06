@@ -1,5 +1,20 @@
 # Proofdesk API
 
+## Single-workspace deployment
+
+`WORKSPACE_MODE=single` serves a new shared workspace to every browser. It does not load or copy existing team or legacy workspace records. There are no accounts, invites, intended reviewer roles, or private workspaces in this deployment. **Anyone who can reach the deployment can read and edit its shared content and download its originals.** A same-origin request check is not authentication. Do not store confidential information or personal data in a publicly reachable deployment.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/workspace` | `{deploymentMode: "single", revision, workspace}`. Starts blank, with no browser cookie or workspace selector. |
+| `GET /api/workspace?mode=sample` | Isolated, read-only example. Returns `deploymentMode: "single"` and `workspace.mode: "sample"`. Does not honor legacy cookies. |
+| `POST /api/workspace/actions` | `{revision, action}` with no selector. Returns the new snapshot, or a `409` with the current snapshot. |
+| `POST /api/workspace/documents` and `GET /api/workspace/documents/<id>` | Same document transport as below; omit `teamId`. GET `?preview=1` is allowed for raster originals. D1 limits each file to 4 MiB and the workspace to 30 originals or 16 MiB total. |
+
+The Worker rejects client selectors such as `teamId` even if they name the server-reserved namespace. Auth, join, and share routes are disabled. The live engine uses `workspace.mode: "private"` internally for live checks, not as a privacy claim; use `deploymentMode` for routing and user-facing wording. Actions accept an optional `actor` display label (max 80 characters), which defaults to “Team member” and is **unverified**. No stable actor ID or signature is assigned. Use the shared engine action shapes, review blockers and exact-version confirmation rules below. Team mode is a separate deployment choice.
+
+## Team-workspace deployment
+
 The public example is read-only. Team workspaces start empty, are not listed publicly, and require an authorized passkey account session. Account and team membership are checked on each request. An actor name is a display label; the audit trail also stores the account's stable ID.
 
 ## Workspace routes
@@ -26,7 +41,7 @@ The [real-input engine contract](real-input-contract.md) documents full action a
 
 For a source original, send `evidence.documentId` and `evidence.checksum` (including source entries in optional atomic `sources`). For a creative original, send `content.creativeDocument: {documentId, checksum}` with new campaign or revision. The Worker verifies each tuple against canonical team-owned metadata. Omit `creativeDocument` on revision to remove the original; retain the same tuple to keep it. Previous versions retain their originals. Approval binds to the current exact version ID, including source confirmations, manual-review note and, if applicable, `creativeDocumentReviewed: true`. Match/diff UI should read the persisted version, not substitute a newly selected file.
 
-The private R2 bucket is optional pending provisioning. Upload/download returns `503` when it is not bound; authenticated teams can still paste a source excerpt. Do not suggest originals are durable unless the upload completed. The engine performs limited deterministic checks and human review, not a legal clearance.
+With `DOCUMENT_STORAGE=d1`, originals are stored in D1 with a 4 MiB per-file limit and per-workspace and deployment-wide quotas. With `DOCUMENT_STORAGE=r2`, originals require a bucket binding and can be up to 10 MiB. New uploads are unavailable if the configured backend is missing; users can still paste a source excerpt. Do not suggest originals were stored unless the upload completed. The engine performs limited deterministic checks and human review, not a legal clearance.
 
 ## Errors and limits
 
@@ -35,19 +50,19 @@ The private R2 bucket is optional pending provisioning. Upload/download returns 
 - `403`: account lacks membership or the role, action targets the read-only sample, or mutation origin is wrong.
 - `404`: invalid legacy share or inaccessible document.
 - `409`: stale workspace revision.
-- `413`: JSON exceeds 48 KiB or a file exceeds 10 MiB.
+- `413`: JSON exceeds 48 KiB or a file exceeds the selected storage backend's limit.
 - `422`: rejected engine action, foreign or nonmatching original tuple, document quota, or workspace snapshot exceeds 768 KiB.
 - `503`: private file storage is unavailable.
 
 ## Local verification
 
-Use the Worker directly at `http://localhost:<port>`, not its production origin. Make a temporary copy of the Wrangler config with absolute entry, asset, and migration paths, and add a local `DOCUMENTS` R2 binding in that copy. Use a fresh local state directory for each run. Replace `$CONFIG`, `$STATE`, and `$FIXTURES` with scratch paths:
+Use the Worker directly at `http://localhost:<port>`, not its production origin. Use a fresh local state directory. Replace `$STATE` and `$FIXTURES` with scratch paths. Run from the repository root after a frontend build:
 
 ```sh
-npx --yes wrangler@4 d1 migrations apply DB --config "$CONFIG" --local --persist-to "$STATE"
+npx --yes wrangler@4 d1 migrations apply DB --local --persist-to "$STATE"
 node worker/api-fixtures.mjs > "$FIXTURES"
-npx --yes wrangler@4 d1 execute DB --config "$CONFIG" --local --persist-to "$STATE" --file "$FIXTURES"
-npx --yes wrangler@4 dev --config "$CONFIG" --local --persist-to "$STATE" --infer-origin-from-routes false
+npx --yes wrangler@4 d1 execute DB --local --persist-to "$STATE" --file "$FIXTURES"
+npx --yes wrangler@4 dev --local --persist-to "$STATE" --infer-origin-from-routes false --var WORKSPACE_MODE:single --var DOCUMENT_STORAGE:d1
 ```
 
-Then run `PROOFDESK_TEST_URL=http://localhost:8787 node --test worker/api.test.mjs`. Fixtures contain known test-only sessions. Never apply them to a shared or remote D1 database.
+Run `PROOFDESK_SINGLE_TEST_URL=http://localhost:8787 node --test worker/single-api.test.mjs`. For the team regression, start Wrangler with `--var WORKSPACE_MODE:team` and run `PROOFDESK_TEST_URL=http://localhost:8787 node --test worker/api.test.mjs`. Stop a runtime before starting another on the same local state. Fixtures contain known test-only sessions. Never apply them to a shared or remote D1 database.

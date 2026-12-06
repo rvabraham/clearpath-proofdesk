@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { fields } from './review-model.mjs'
 import { DocumentViewer } from './document-ui.jsx'
 
-export function ClaimForm({ version, priorClaims, sources, teamId, actor, error, busy, save }) {
+export function ClaimForm({ version, priorClaims, sources, error, busy, save }) {
   const [field, setField] = useState('headline')
   const [quote, setQuote] = useState('')
   const [outcome, setOutcome] = useState('needs-evidence')
@@ -16,7 +16,7 @@ export function ClaimForm({ version, priorClaims, sources, teamId, actor, error,
     setProblem('')
     const data = new FormData(event.currentTarget)
     if (!occurrences.length) { setProblem('Copy an exact quote from the selected creative field.'); return }
-    const fields = { actor, field, quote, outcome, offset: occurrences.length === 1 ? occurrences[0] : Number(offset), note: data.get('note') }
+    const fields = { field, quote, outcome, offset: occurrences.length === 1 ? occurrences[0] : Number(offset), note: data.get('note') }
     if (outcome !== 'needs-evidence') {
       const passage = data.get('passage')
       if (!source?.sourceText.includes(passage)) { setProblem('Copy the exact supporting or contradictory passage from the source excerpt.'); return }
@@ -42,7 +42,7 @@ export function ClaimForm({ version, priorClaims, sources, teamId, actor, error,
         <option value="">Select source</option>{sources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select></label>
       {source && <><pre className="source-text">{source.sourceText}</pre>
-        {teamId && source.documentId && <DocumentViewer teamId={teamId} documentId={source.documentId} />}</>}
+        {source.documentId && <DocumentViewer documentId={source.documentId} />}</>}
       <label>Source page or section<input className="control" name="locator" required maxLength={200} placeholder="e.g. Page 2, pricing table" /></label>
       <label>Exact source passage<textarea className="composer-textarea" name="passage" required maxLength={2000} /></label>
     </>}

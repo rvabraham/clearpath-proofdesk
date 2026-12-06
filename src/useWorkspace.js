@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { consumeJoinToken, joinWorkspace, loadWorkspace, sendAction, setWorkspaceMode, shareWorkspace, workspaceMode } from './api.mjs'
-import { createBlankWorkspace } from './engine/index.mjs'
+import { loadWorkspace, sendAction, workspaceMode } from './api.mjs'
 
 export function useWorkspace() {
   const [snapshot, setSnapshot] = useState(null)
@@ -10,21 +9,15 @@ export function useWorkspace() {
   const operation = useRef(null)
   const mode = useRef(workspaceMode())
 
-  const run = useCallback(async (kind, task, { snapshotResult = true, background = false } = {}) => {
+  const run = useCallback(async (kind, task, { background = false } = {}) => {
     if (operation.current) return null
     operation.current = kind
     setPending(kind)
     if (!background) setError(null)
     try {
       const result = await task()
-      if (snapshotResult) {
-        if (kind === 'join' && (result.mode || result.workspace?.mode)) {
-          mode.current = result.mode || result.workspace.mode
-          setWorkspaceMode(mode.current)
-        }
-        latest.current = result
-        setSnapshot(result)
-      }
+      latest.current = result
+      setSnapshot(result)
       return result
     } catch (err) {
       if (err.snapshot) {
@@ -42,27 +35,14 @@ export function useWorkspace() {
     }
   }, [])
 
-  const load = useCallback(() => mode.current === 'private'
-    ? Promise.resolve({ workspace: createBlankWorkspace(), revision: 0 })
-    : loadWorkspace(undefined, mode.current), [])
+  const load = useCallback(async () => {
+    const response = await loadWorkspace(undefined, mode.current)
+    if (response.deploymentMode !== 'single') throw Error('The shared workspace is not enabled on this deployment.')
+    return response
+  }, [])
   const refresh = useCallback(() => run('load', load), [run, load])
 
-  useEffect(() => {
-    const token = consumeJoinToken()
-    if (token === null) refresh()
-    else run('join', () => joinWorkspace(token))
-  }, [refresh, run])
-
-  useEffect(() => {
-    const joinOnHashChange = () => {
-      if (operation.current) return
-      const token = consumeJoinToken()
-      if (token !== null) run('join', () => joinWorkspace(token))
-    }
-    if (pending === null) joinOnHashChange()
-    window.addEventListener('hashchange', joinOnHashChange)
-    return () => window.removeEventListener('hashchange', joinOnHashChange)
-  }, [pending, run])
+  useEffect(() => { refresh() }, [refresh])
 
   useEffect(() => {
     const refreshOnFocus = () => {
@@ -76,8 +56,7 @@ export function useWorkspace() {
     const revision = expectedRevision ?? latest.current?.revision
     return sendAction(revision, action, mode.current)
   }), [run])
-  const share = useCallback(() => run('share', () => shareWorkspace(mode.current), { snapshotResult: false }), [run])
   const clearError = useCallback(() => setError(null), [])
 
-  return { workspace: snapshot?.workspace, mode: mode.current, revision: snapshot?.revision, pending, error, clearError, refresh, act, share }
+  return { workspace: snapshot?.workspace, mode: mode.current, revision: snapshot?.revision, pending, error, clearError, refresh, act }
 }

@@ -5,6 +5,7 @@ import { createDemoWorkspace } from "../src/engine/index.mjs";
 export const teamA = "11111111-0000-4000-8000-000000000001";
 export const teamB = "11111111-0000-4000-8000-000000000002";
 export const sampleGrant = "a".repeat(64);
+export const legacySession = "b".repeat(64);
 export const accounts = ["submitter", "reviewer", "outsider", "admin"].map((role, i) => ({
   role, id: "22222222-0000-4000-8000-00000000000" + (i + 1), token: String(i + 1).repeat(64),
   label: "Fixture " + role,
@@ -28,4 +29,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const workspace = { ...createDemoWorkspace(), revision: 3 };
   delete workspace.mode;
   console.log(`INSERT INTO demo_workspaces VALUES ('legacy-fixture', 3, ${literal(JSON.stringify(workspace))}, ${time + 3_600_000}, '${hash(sampleGrant)}');`);
+  console.log(`INSERT INTO demo_sessions VALUES ('${hash(legacySession)}', 'legacy-fixture');`);
 }

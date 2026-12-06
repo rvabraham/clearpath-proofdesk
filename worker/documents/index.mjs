@@ -2,10 +2,14 @@ import {
   DOCUMENT_ID, DOCUMENT_MIMES, MAX_DOCUMENT_BYTES, documentChecksum, isRasterDocument,
 } from "../../src/documents/formats.mjs";
 import { teamMembershipParams, teamMembershipPredicate } from "../auth/session.mjs";
+import { MAX_D1_DOCUMENT_BYTES, readD1Document, storeD1Document } from "./d1.mjs";
 
 const path = "/api/workspace/documents";
+const singleWorkspaceId = "00000000-0000-4000-8000-000000000001";
 const maxTeamBytes = 50 * 1024 * 1024;
 const maxTeamDocuments = 30;
+const uploadRoles = ["admin", "submitter"];
+const readRoles = [...uploadRoles, "reviewer"];
 const headers = {
   "Cache-Control": "private, no-store",
   "X-Content-Type-Options": "nosniff",
@@ -61,7 +65,7 @@ function looksLike(bytes, mime) {
   }
 }
 
-async function readBytes(request) {
+async function readBytes(request, limit) {
   const reader = request.body.getReader();
   const chunks = [];
   let length = 0;
@@ -70,7 +74,7 @@ async function readBytes(request) {
       const { value, done } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > MAX_DOCUMENT_BYTES) {
+      if (length > limit) {
         // Don't wait for cancellation to complete before returning a 413.
         void reader.cancel().catch(() => {});
         return null;
@@ -100,16 +104,55 @@ export async function getWorkspaceDocument(db, teamId, id) {
 }
 
 export function getDocumentMetadata(env, teamId, documentId) {
+  if (!env.DB || (env.WORKSPACE_MODE === "single" && teamId !== singleWorkspaceId)) return null;
+  if (teamId === singleWorkspaceId) {
+    if (!DOCUMENT_ID.test(documentId ?? "")) return null;
+    const access = sharedAccess();
+    return env.DB.prepare(
+      `SELECT id, name, mime, size, sha256 FROM team_documents
+       WHERE team_id = ? AND id = ? AND ${access.predicate}`,
+    ).bind(teamId, documentId, ...access.params()).first();
+  }
   return getWorkspaceDocument(env.DB, teamId, documentId);
 }
 
-function tooLarge() {
-  return bad(413, "document_too_large", "Choose a file no larger than 10 MiB.");
+function tooLarge(limit) {
+  return bad(413, "document_too_large", `Choose a file no larger than ${limit / (1024 * 1024)} MiB.`);
 }
 
-const uploadRoles = ["admin", "submitter"];
+function membershipAccess(member, roles) {
+  return { predicate: teamMembershipPredicate, params: () => teamMembershipParams(member, roles) };
+}
 
-async function upload(request, db, bucket, teamId, member) {
+function sharedAccess() {
+  return {
+    predicate: `EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'single_workspace')
+      AND EXISTS (SELECT 1 FROM auth_teams WHERE id = ? AND created_at = 0)`,
+    params: () => [singleWorkspaceId],
+  };
+}
+
+async function storeR2Document(db, bucket, document, bytes, access) {
+  const { id, teamId, name, mime, sha256 } = document;
+  const objectKey = originalKey(teamId, id);
+  const stored = await bucket.put(objectKey, bytes, { sha256, onlyIf: { etagDoesNotMatch: "*" } });
+  if (!stored) throw new Error("Could not create immutable original");
+  // An unknown DB result is not safe to roll back in R2 because the metadata might have committed.
+  const result = await db.prepare(
+    `INSERT INTO team_documents (id, team_id, name, mime, size, sha256, created_at, storage)
+     SELECT ?, ?, ?, ?, ?, ?, ?, 'r2' WHERE EXISTS (SELECT COUNT(*) FROM team_documents
+     WHERE storage = 'r2' AND team_id = ? HAVING COUNT(*) < ? AND COALESCE(SUM(size), 0) + ? <= ?)
+     AND ${access.predicate}`,
+  ).bind(id, teamId, name, mime, bytes.length, sha256, Date.now(), teamId, maxTeamDocuments, bytes.length, maxTeamBytes,
+    ...access.params()).run();
+  if (result.meta.changes === 1) return "saved";
+  await bucket.delete(objectKey);
+  const allowed = await db.prepare(`SELECT 1 AS ok WHERE ${access.predicate}`).bind(...access.params()).first();
+  return allowed ? "team_quota" : "forbidden";
+}
+
+async function upload(request, db, env, teamId, access, single) {
+  const limit = env.DOCUMENT_STORAGE === "d1" ? MAX_D1_DOCUMENT_BYTES : MAX_DOCUMENT_BYTES;
   const mime = request.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
   const name = nameFrom(request);
   const sha256 = request.headers.get("X-Document-SHA256");
@@ -120,14 +163,14 @@ async function upload(request, db, bucket, teamId, member) {
     return bad(400, "invalid_document", "Provide a valid file name, checksum, and file bytes.");
   }
   const contentLength = request.headers.get("Content-Length");
-  if (contentLength !== null && Number(contentLength) > MAX_DOCUMENT_BYTES) return tooLarge();
+  if (contentLength !== null && Number(contentLength) > limit) return tooLarge(limit);
   let bytes;
   try {
-    bytes = await readBytes(request);
+    bytes = await readBytes(request, limit);
   } catch {
     return bad(400, "invalid_document", "The upload did not finish. Select the file and retry.");
   }
-  if (!bytes) return tooLarge();
+  if (!bytes) return tooLarge(limit);
   if (!bytes.length || (contentLength !== null && Number(contentLength) !== bytes.length)) {
     return bad(400, "invalid_document", "No complete file was received.");
   }
@@ -137,44 +180,48 @@ async function upload(request, db, bucket, teamId, member) {
   }
 
   const id = crypto.randomUUID();
-  const objectKey = originalKey(teamId, id);
-  const stored = await bucket.put(objectKey, bytes, { sha256, onlyIf: { etagDoesNotMatch: "*" } });
-  if (!stored) throw new Error("Could not create immutable original");
-  // Publish the metadata only after R2 accepted the complete original; enforce the quota in the insert.
-  // An unknown DB result is not safe to roll back in R2 because the metadata might have committed.
-  const result = await db.prepare(
-    `INSERT INTO team_documents (id, team_id, name, mime, size, sha256, created_at) `
-      + "SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT COUNT(*) FROM team_documents "
-      + `WHERE team_id = ? HAVING COUNT(*) < ? AND COALESCE(SUM(size), 0) + ? <= ?) AND ${teamMembershipPredicate}`,
-  ).bind(id, teamId, name, mime, bytes.length, sha256, Date.now(), teamId, maxTeamDocuments, bytes.length, maxTeamBytes,
-    ...teamMembershipParams(member, uploadRoles)).run();
-  if (result.meta.changes !== 1) {
-    await bucket.delete(objectKey);
-    const allowed = await db.prepare(`SELECT 1 AS ok WHERE ${teamMembershipPredicate}`)
-      .bind(...teamMembershipParams(member, uploadRoles)).first();
-    if (!allowed) return bad(403, "document_upload_forbidden", "Your team access changed. Sign in and try again.");
+  const document = { id, teamId, name, mime, sha256 };
+  const result = env.DOCUMENT_STORAGE === "d1"
+    ? await storeD1Document(db, document, bytes, access)
+    : await storeR2Document(db, env.DOCUMENTS, document, bytes, access);
+  if (result === "forbidden") return bad(403, "document_upload_forbidden", "Your workspace access is no longer available.");
+  if (result === "global_quota") {
+    return bad(422, "document_global_quota_reached", "This deployment has reached its original-file storage limit.");
+  }
+  if (result === "team_quota") {
     return bad(422, "document_quota_reached", "This team has reached its original-file storage limit.");
   }
   return Response.json({
     document: { id, name, mime, size: bytes.length, sha256 },
-    url: `${path}/${id}?teamId=${encodeURIComponent(teamId)}`,
+    url: `${path}/${id}${single ? "" : `?teamId=${encodeURIComponent(teamId)}`}`,
   }, { status: 201, headers });
 }
 
-async function download(db, bucket, teamId, id, preview) {
-  const document = await getWorkspaceDocument(db, teamId, id);
+async function download(db, env, teamId, id, preview, access) {
+  if (!DOCUMENT_ID.test(id)) return bad(404, "document_not_found", "Original file not found.");
+  const document = await db.prepare(
+    `SELECT id, name, mime, size, sha256, storage FROM team_documents
+     WHERE team_id = ? AND id = ? AND ${access.predicate}`,
+  ).bind(teamId, id, ...access.params()).first();
   if (!document) return bad(404, "document_not_found", "Original file not found.");
   if (preview && !isRasterDocument(document.mime)) {
     return bad(415, "inline_preview_unavailable", "Open this file in the workspace viewer or download it.");
   }
-  const object = await bucket.get(originalKey(teamId, id));
-  if (!object?.body || object.size !== document.size) {
+  let body;
+  if (document.storage === env.DOCUMENT_STORAGE) {
+    if (document.storage === "d1") body = await readD1Document(db, document, teamId, access);
+    else {
+      const object = await env.DOCUMENTS.get(originalKey(teamId, id));
+      if (object?.size === document.size) body = object.body;
+    }
+  }
+  if (!body) {
     return bad(503, "document_unavailable", "The original file is not currently available.");
   }
   const mode = preview ? "inline" : "attachment";
   const encodedName = encodeURIComponent(document.name)
     .replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-  return new Response(object.body, { headers: {
+  return new Response(body, { headers: {
     ...headers,
     "Content-Type": document.mime === "text/plain" ? "text/plain; charset=utf-8" : document.mime,
     "Content-Length": String(document.size),
@@ -191,20 +238,28 @@ export async function handleDocumentRequest(request, env, teamId, { db = env.DB,
   if (request.method !== route.method) {
     return bad(405, "method_not_allowed", "Method not allowed.", { Allow: route.method });
   }
-  if (!DOCUMENT_ID.test(teamId ?? "")) return bad(401, "session_required", "Open an authenticated team workspace.");
+  const single = env.WORKSPACE_MODE === "single";
+  if (single) {
+    if (teamId !== singleWorkspaceId || url.searchParams.has("teamId") || url.searchParams.has("mode")) {
+      return bad(404, "document_not_found", "Original file not found.");
+    }
+  } else if (teamId === singleWorkspaceId || !DOCUMENT_ID.test(teamId ?? "") || member?.teamId !== teamId) {
+    return bad(401, "session_required", "Open an authenticated team workspace.");
+  }
   if (route.method === "POST") {
     const origin = request.headers.get("Origin");
     if (origin !== url.origin) {
       return bad(403, "origin_not_allowed", "Upload files from the workspace.");
     }
-    if (!canUpload || member?.teamId !== teamId || !uploadRoles.includes(member.role)) {
+    if (!canUpload || (!single && !uploadRoles.includes(member.role))) {
       return bad(403, "document_upload_forbidden", "Your team role cannot upload originals.");
     }
   }
-  if (!env.DOCUMENTS) {
+  if (!db || !["d1", "r2"].includes(env.DOCUMENT_STORAGE) || (env.DOCUMENT_STORAGE === "r2" && !env.DOCUMENTS)) {
     return bad(503, "document_storage_unavailable", "Original-file storage is not available. You can still paste a source excerpt.");
   }
+  const access = single ? sharedAccess() : membershipAccess(member, route.method === "POST" ? uploadRoles : readRoles);
   return route.method === "POST"
-    ? upload(request, db, env.DOCUMENTS, teamId, member)
-    : download(db, env.DOCUMENTS, teamId, route.id, url.searchParams.get("preview") === "1");
+    ? upload(request, db, env, teamId, access, single)
+    : download(db, env, teamId, route.id, url.searchParams.get("preview") === "1", access);
 }

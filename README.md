@@ -1,6 +1,8 @@
 # Proofdesk
 
-Proofdesk is a team workspace for reviewing financial marketing. It helps reviewers compare a claim with its source, request a correction, and approve the exact version they reviewed. Teams start empty. A separate, read-only public example uses fictional campaigns and does not grant team access.
+Proofdesk is a shared workspace for reviewing financial marketing. It helps reviewers compare a claim with its source, request a correction, and approve the exact version they reviewed.
+
+**The workspace is public. Anyone with the site URL can see and change the same campaigns, originals, and review history without an account.** Names typed into the workspace are unverified labels. Do not enter confidential information, consumer records, personal data, unpublished creative, or internal rate sheets.
 
 ## Run locally
 
@@ -13,26 +15,18 @@ npx --yes wrangler@4 d1 migrations apply DB --local
 npx --yes wrangler@4 dev --local --infer-origin-from-routes false
 ```
 
-Open `http://localhost:8787` directly. Use this same Worker origin for local passkeys, not the Vite port. A passkey registered on localhost cannot sign in on the production hostname.
+Open `http://localhost:8787` directly. Run `npm test` for the unit tests. Never load test-only fixtures into the deployed D1 database.
 
-Run `npm test` for the unit tests. With the local Worker running, run the passkey HTTP tests:
+## Shared review
 
-```sh
-PROOFDESK_AUTH_TEST_URL=http://localhost:8787 node --test worker/auth/auth.test.mjs
-```
-
-See [local workspace and file integration tests](docs/api-contract.md#local-verification) for the temporary local R2 binding and test-only fixtures. Never load those fixtures into shared or production D1.
-
-## Team access and review
-
-Sign in with a passkey to create a blank team or redeem a team admin's single-use invitation. Creating an account alone grants no access to an existing team. Submitters add campaigns, sources, and revisions; reviewers record findings, request changes, and approve; admins can do both and manage membership. Invite links carry a team role and expire after 48 hours. The server checks current membership and role for team actions and records the authenticated actor in the audit trail.
+Open the same URL from another browser to see the same workspace. There are no accounts, team invitations, permissions, or assigned roles in this mode. Opening the shared workspace does not give anyone access to legacy private records. Concurrent edits use revision checks so a stale write cannot silently replace a newer change.
 
 Proofdesk parses selected terms from source excerpts. A candidate term is not a verified claim. The reviewer checks the original wording and applicability, cites the source passage, and confirms the exact version. Proofdesk does not retrieve source links, verify the issuer, assess layout or eligibility, or determine legal compliance.
 
 ## Deployment and data handling
 
-- D1 stores team records, versions, source excerpts, and document metadata. A private R2 `DOCUMENTS` binding retains original files and serves them through authenticated team endpoints. The checked-in Wrangler config leaves this binding off until a bucket is provisioned; original upload/download returns `503` without it. Pasted excerpt intake does not need R2.
-- Account sessions expire after seven days; this does **not** delete team records or files. The app has no team-data purge schedule or self-service account, document or workspace deletion. Before use with regulated data, establish retention, deletion, backup/restore, access oversight, and incident procedures. Do not upload consumer records, personal information, or confidential material to an unapproved deployment.
-- There is no email reset, enterprise SSO, or in-app recovery if all admins lose their passkeys. Set up a backup passkey and a second admin. See the [passkey operations guide](worker/auth/README.md#runtime-and-recovery).
+- Use `WORKSPACE_MODE=single` and `DOCUMENT_STORAGE=d1` together. The Worker selects one dedicated shared record on the server, not by a team ID in the browser. D1 stores versions, source excerpts, metadata, and original-file bytes. No R2 subscription or binding is needed.
+- The shared workspace supports up to 4 MiB per original, 30 originals, and 16 MiB of original bytes in total. The workspace snapshot has a separate 768 KiB limit. Cloudflare Free limits still apply; the app does not add storage capacity or automatically archive originals to keep the queue writable.
+- Reloading or closing a browser does not erase what was entered. Review history is persisted, but unverified actor labels are not accountability or proof of identity. The shared app is not a suitable place for private or regulated records.
 
 See [supported files and input examples](docs/input-examples.md), the [real-input contract](docs/real-input-contract.md), and the [API contract](docs/api-contract.md).

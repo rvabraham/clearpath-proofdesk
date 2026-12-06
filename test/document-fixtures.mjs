@@ -1,4 +1,4 @@
-export function generatedRatePdf() {
+export function generatedRatePdf(padding = 0) {
   const encoder = new TextEncoder();
   const stream = (commands) => `<< /Length ${encoder.encode(commands).length} >>\nstream\n${commands}\nendstream`;
   const printed = (x, y, value) => `BT /F1 12 Tf 1 0 0 1 ${x} ${y} Tm (${value}) Tj ET`;
@@ -16,7 +16,7 @@ export function generatedRatePdf() {
       printed(30, 309, "Offer period"), printed(210, 309, "7 months"),
     ].join("\n")),
     stream(printed(30, 395, "There is no annual fee for this fictional offer.")),
-    stream("0.3 0.5 0.7 rg 30 350 200 40 re f"),
+    stream(`0.3 0.5 0.7 rg 30 350 200 40 re f\n%${"x".repeat(padding)}\n`),
   ];
   let pdf = "%PDF-1.7\n";
   const offsets = pdfObjects.map((value, index) => {
@@ -31,7 +31,24 @@ export function generatedRatePdf() {
   return encoder.encode(pdf);
 }
 
-export function generatedPng() {
-  return Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII="),
+export function generatedPng(padding = 0) {
+  const original = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmrUKAAJ4AXflEcLSAAAAAElFTkSuQmCC"),
     (char) => char.charCodeAt(0));
+  if (!padding) return original;
+  const chunk = new Uint8Array(12 + padding + 8);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, padding + 8);
+  chunk.set(new TextEncoder().encode("tEXtComment\0"), 4);
+  chunk.fill(120, 16, chunk.length - 4);
+  let crc = -1;
+  for (const byte of chunk.subarray(4, -4)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  view.setUint32(chunk.length - 4, ~crc);
+  const png = new Uint8Array(original.length + chunk.length);
+  png.set(original.subarray(0, -12));
+  png.set(chunk, original.length - 12);
+  png.set(original.subarray(-12), png.length - 12);
+  return png;
 }

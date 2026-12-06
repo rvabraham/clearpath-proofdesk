@@ -1,11 +1,12 @@
 import { DOCUMENT_ID, DOCUMENT_MIMES, MAX_DOCUMENT_BYTES, documentChecksum } from "./formats.mjs";
 
 function endpoint(teamId, id, preview = false) {
-  if (!DOCUMENT_ID.test(teamId ?? "")) throw new TypeError("Choose a team workspace first.");
+  if (teamId != null && !DOCUMENT_ID.test(teamId)) throw new TypeError("Choose a team workspace first.");
   if (id !== undefined && !DOCUMENT_ID.test(id ?? "")) throw new TypeError("Invalid original file ID.");
-  const params = new URLSearchParams({ teamId });
+  const params = new URLSearchParams();
+  if (teamId != null) params.set("teamId", teamId);
   if (preview) params.set("preview", "1");
-  return `/api/workspace/documents${id === undefined ? "" : `/${id}`}?${params}`;
+  return `/api/workspace/documents${id === undefined ? "" : `/${id}`}${params.size ? `?${params}` : ""}`;
 }
 
 export function documentUrl(id, { teamId, preview = false } = {}) {

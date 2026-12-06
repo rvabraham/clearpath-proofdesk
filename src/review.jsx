@@ -7,6 +7,8 @@ const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: '
 const time = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' })
 export const day = value => value ? date.format(new Date(value)) : '—'
 export const timestamp = value => value ? `${time.format(new Date(value))} UTC` : '—'
+export const attribution = ({ actor, actorId }, sample) => sample || actorId ? actor
+  : actor === 'Team member' ? 'Workspace visitor' : `${actor} (unverified)`
 const factLabels = { apr: 'APR', interestRate: 'Interest rate', introApr: 'Intro APR', introMonths: 'Intro period', annualFee: 'Annual fee', termYears: 'Term', termMonths: 'Term', rateType: 'Rate type', minApr: 'Minimum APR', maxApr: 'Maximum APR' }
 const findingLabels = { mismatch: 'Mismatch', 'missing-disclosure': 'Missing disclosure', 'insufficient-evidence': 'Not substantiated', matched: 'Matched' }
 function valueFor(key, value) {
@@ -23,7 +25,7 @@ export function Status({ status, children }) {
   return <span className={`status status-${status}`}><span className="status-marker" aria-hidden="true" />{children ?? statuses[status]}</span>
 }
 
-export function Queue({ workspace, rows, filter, setFilter, choose, start, titleRef, canSubmit, sample, addSource, startTeam }) {
+export function Queue({ workspace, rows, filter, setFilter, choose, start, titleRef, canSubmit, sample, addSource }) {
   return <section className="queue-view" aria-label="Review queue">
     <div className="view-heading">
       <h1 ref={titleRef} tabIndex={-1}>Review queue</h1>
@@ -56,9 +58,7 @@ export function Queue({ workspace, rows, filter, setFilter, choose, start, title
     </ul>
     {!rows.length && <div className="empty-view"><p>{workspace.campaigns.length ? 'No campaigns match your filters.' : 'No campaigns yet.'}</p>
       {workspace.campaigns.length > 0 ? <button className="btn btn-secondary" type="button" onClick={() => setFilter({ status: '', search: '' })}>Clear filters</button>
-        : canSubmit ? <button className="btn btn-secondary" type="button" onClick={addSource}>Add source</button>
-          : startTeam && <div className="button-pair"><button className="btn btn-primary" type="button" onClick={startTeam}>Open team workspace</button>
-            <a href="?mode=sample" className="btn btn-text">Try example</a></div>}</div>}
+        : canSubmit && <button className="btn btn-secondary" type="button" onClick={addSource}>Add source</button>}</div>}
     <footer className="queue-foot"><span role="status">{rows.length} {rows.length === 1 ? 'campaign' : 'campaigns'}</span>
       {sample && <span>Fictional example · {day(workspace.demoDate)} snapshot</span>}</footer>
   </section>
@@ -116,7 +116,7 @@ function Comparison({ version, sources, asOf }) {
   </section>
 }
 
-export function SourceRecord({ source, asOf, teamId }) {
+export function SourceRecord({ source, asOf, sample }) {
   const state = source.expiresOn && source.expiresOn < asOf ? 'Expired' : source.effectiveOn > asOf || source.issuedOn > asOf ? 'Not yet effective' : source.expiresOn ? 'Within stated dates' : 'No stated expiry'
   return <article className="source-detail">
     <h3>{source.title}</h3>
@@ -125,23 +125,23 @@ export function SourceRecord({ source, asOf, teamId }) {
     <dl className="record-facts">{Object.entries(source.facts).map(([key,value]) => <div key={key}><dt>{factLabels[key] || key}</dt><dd>{valueFor(key,value)}</dd></div>)}</dl>
     {source.summary && <p>{source.summary}</p>}
     {source.sourceText && <details className="import-format"><summary>Source excerpt</summary><pre className="source-text">{source.sourceText}</pre></details>}
-    {teamId && source.documentId && <DocumentViewer documentId={source.documentId} teamId={teamId} />}
+    {!sample && source.documentId && <DocumentViewer documentId={source.documentId} />}
   </article>
 }
 
-function Disclosures({ version, sources, asOf, teamId }) {
+function Disclosures({ version, sources, asOf, sample }) {
   const notes = [...new Map(version.findings.filter(f => f.origin !== 'human' && f.status !== 'matched').map(f => [f.detail, f])).values()]
   const unresolved = getApprovalBlockers(version).filter(finding => finding.origin === 'human')
   return <div className="detail-disclosures">
     <details id="creative-copy">
       <summary><ChevronDown size={15} />Creative copy</summary>
       <div className="disclosure-content"><h3 tabIndex={-1} data-field="headline">{version.headline}</h3><p tabIndex={-1} data-field="body">{version.body}</p>
-        {teamId && version.creativeDocument && <DocumentViewer documentId={version.creativeDocument.documentId} teamId={teamId} />}
+        {!sample && version.creativeDocument && <DocumentViewer documentId={version.creativeDocument.documentId} />}
         <div tabIndex={-1} data-field="disclosure"><h4>Disclosure</h4><p>{version.disclosure || 'None submitted.'}</p></div></div>
     </details>
     <details id="source-record">
       <summary><ChevronDown size={15} />Source record<span>{sources.length}</span></summary>
-      <div className="disclosure-content">{sources.length ? sources.map(source => <SourceRecord key={source.id} source={source} asOf={asOf} teamId={teamId} />)
+      <div className="disclosure-content">{sources.length ? sources.map(source => <SourceRecord key={source.id} source={source} asOf={asOf} sample={sample} />)
         : <p>No evidence attached to this version.</p>}</div>
     </details>
     {version.annotations?.length > 0 && <details>
@@ -154,11 +154,11 @@ function Disclosures({ version, sources, asOf, teamId }) {
           <p><q>{annotation.quote}</q></p>
           {source && <><p><strong>{source.title}</strong> · {annotation.locator}</p>
             <blockquote><q>{annotation.passage}</q></blockquote>
-            {teamId && source.documentId && <DocumentViewer teamId={teamId} documentId={source.documentId} initialPage={page} />}</>}
+            {!sample && source.documentId && <DocumentViewer documentId={source.documentId} initialPage={page} />}</>}
           <p>{annotation.note}</p>
           {annotation.outcome === 'supported' && unresolved.some(finding => finding.annotationId === annotation.id) &&
             <p className="subtle">The cited source is not current on {day(asOf)}.</p>}
-          <p className="subtle">{annotation.actor} · {timestamp(annotation.at)}</p>
+          <p className="subtle">{attribution(annotation, sample)} · {timestamp(annotation.at)}</p>
         </li>
       })}</ul>
     </details>}
@@ -191,7 +191,7 @@ function Revision({ version, previous, evidence, priorDecision }) {
   </section>
 }
 
-export function Review({ campaign, version, current, workspace, titleRef, back, audit, children, actions, busy, changeVersion, asOf, sample, teamId }) {
+export function Review({ campaign, version, current, workspace, titleRef, back, audit, children, actions, busy, changeVersion, asOf, sample }) {
   const historical = version.id !== current.id
   const previous = campaign.versions.find(item => item.number === version.number - 1)
   const priorDecision = campaign.versions.toReversed().find(item => item.number < version.number && item.decision)
@@ -207,7 +207,7 @@ export function Review({ campaign, version, current, workspace, titleRef, back, 
     </div>
     <div className="case-line">
       <div><span className="version-label">v{version.number}</span><span>{products[campaign.product]} · {campaign.channel}</span></div>
-      <div><span><span className="subtle">Owner</span> {campaign.owner}</span><span><span className="subtle">Reviewer</span> {campaign.reviewer || 'Unassigned'}</span></div>
+      <div><span><span className="subtle">Owner</span> {campaign.owner}</span>{sample && <span><span className="subtle">Reviewer</span> {campaign.reviewer || 'Unassigned'}</span>}</div>
     </div>
     <p className="review-date subtle">{sample ? `Example snapshot · ${day(asOf)}` : `Submitted ${timestamp(version.submittedAt)}`}</p>
     {historical && <div className="historical-line">Read-only v{version.number}<button className="btn btn-secondary" type="button" onClick={() => changeVersion(null)}>Return to v{current.number}</button></div>}
@@ -215,7 +215,7 @@ export function Review({ campaign, version, current, workspace, titleRef, back, 
     {previous && <Revision version={version} previous={previous} evidence={workspace.evidence} priorDecision={priorDecision} />}
     {version.decision && <div className="decision-note">
       <strong>{version.decision.outcome === 'approved' && <Check size={15} />} {statuses[version.decision.outcome]} · v{version.number}</strong>
-      <p>{version.decision.note}</p><p className="subtle">{version.decision.actor} · {timestamp(version.decision.at)}</p>
+      <p>{version.decision.note}</p><p className="subtle">{attribution(version.decision, sample)} · {timestamp(version.decision.at)}</p>
       {version.decision.manualReviewNote && <p><strong>Manual review</strong> {version.decision.manualReviewNote}</p>}
     </div>}
     {!historical && <div className="review-actions">
@@ -226,6 +226,6 @@ export function Review({ campaign, version, current, workspace, titleRef, back, 
       <div className="button-pair">{actions}</div>
     </div>}
     {children}
-    <Disclosures key={`disclosures-${version.id}`} version={version} sources={sources} asOf={asOf} teamId={teamId} />
+    <Disclosures key={`disclosures-${version.id}`} version={version} sources={sources} asOf={asOf} sample={sample} />
   </article>
 }

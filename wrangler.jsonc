@@ -5,6 +5,7 @@
   "compatibility_date": "2026-04-23",
   "workers_dev": false,
   "preview_urls": false,
+  "vars": { "WORKSPACE_MODE": "single", "DOCUMENT_STORAGE": "d1" },
   "routes": [{ "pattern": "proofdesk.wysdm.ai", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
@@ -12,7 +13,7 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api", "/api/*"]
   },
-  // Enable this private bucket binding only after the bucket is provisioned.
+  // Optional alternative: set DOCUMENT_STORAGE to "r2" and bind a private bucket.
   // "r2_buckets": [{ "binding": "DOCUMENTS", "bucket_name": "clearpath-proofdesk-documents" }],
   "d1_databases": [
     {

@@ -28,14 +28,14 @@ function workspaceSnapshot(row, member) {
   };
 }
 
-function conflict(snapshot) {
+export function conflict(snapshot) {
   return json({
     error: { code: "revision_conflict", message: "The workspace changed. Review the latest version and retry." },
     ...snapshot,
   }, 409);
 }
 
-async function checkDocuments(action, db, member, getDocumentMetadata) {
+async function checkDocuments(action, getDocumentMetadata) {
   const createsVersion = action.type === "create-campaign" || action.type === "submit-revision";
   const sources = action.type === "create-source" || action.type === "add-evidence"
     ? [action.evidence]
@@ -49,11 +49,32 @@ async function checkDocuments(action, db, member, getDocumentMetadata) {
       throw invalidRequest("Provide the document ID and original SHA-256 checksum.");
     }
     if (!getDocumentMetadata) throw new ApiError(503, "documents_unavailable", "Original document storage is unavailable.");
-    const stored = await getDocumentMetadata({ DB: db }, member.teamId, documentId);
+    const stored = await getDocumentMetadata(documentId);
     if (!stored || stored.sha256 !== checksum) {
-      throw new ApiError(422, "invalid_document", "The original does not match a document in this team.");
+      throw new ApiError(422, "invalid_document", "The original does not match a document in this workspace.");
     }
   }
+}
+
+export async function readWorkspaceAction(request) {
+  const { revision, action } = await readJson(request);
+  if (!Number.isSafeInteger(revision) || revision < 0 || action === null || typeof action !== "object"
+    || Array.isArray(action) || typeof action.type !== "string") {
+    throw invalidRequest("Send the workspace revision and one action.");
+  }
+  if (!Object.hasOwn(actionRoles, action.type)) throw invalidRequest("Unknown workspace action.");
+  return { revision, action };
+}
+
+export async function nextWorkspaceState(workspace, action, { actor, actorId }, getDocumentMetadata) {
+  await checkDocuments(action, getDocumentMetadata);
+  const next = applyAction(workspace, { ...action, actor }, { now: new Date().toISOString(), actorId });
+  if (next.revision !== workspace.revision + 1) throw new Error("Invalid engine revision");
+  const state = JSON.stringify(next);
+  if (encoder.encode(state).byteLength > stateLimit) {
+    throw new ApiError(422, "workspace_full", "This workspace has reached its storage limit.");
+  }
+  return { next, state };
 }
 
 export async function handleTeamWorkspace(request, db, member, {
@@ -69,28 +90,16 @@ export async function handleTeamWorkspace(request, db, member, {
   }, member);
   if (request.method === "GET") return json(await current());
 
-  const { revision, action } = await readJson(request);
-  if (!Number.isSafeInteger(revision) || revision < 0 || action === null || typeof action !== "object"
-    || Array.isArray(action) || typeof action.type !== "string") {
-    throw invalidRequest("Send the workspace revision and one action.");
-  }
-  if (!Object.hasOwn(actionRoles, action.type)) throw invalidRequest("Unknown team action.");
+  const { revision, action } = await readWorkspaceAction(request);
   const roles = actionRoles[action.type];
   if (!roles.includes(member.role)) throw forbidden();
   const persisted = await byId();
   const snapshot = persisted ? workspaceSnapshot(persisted, member) : { workspace: initial, revision: initial.revision };
   if (revision !== snapshot.revision) return conflict(persisted ? snapshot : await current());
 
-  await checkDocuments(action, db, member, getDocumentMetadata);
-  const next = applyAction(snapshot.workspace, { ...action, actor: member.displayName }, {
-    now: new Date().toISOString(),
-    actorId: member.userId,
-  });
-  if (next.revision !== revision + 1) throw new Error("Invalid engine revision");
-  const state = JSON.stringify(next);
-  if (encoder.encode(state).byteLength > stateLimit) {
-    throw new ApiError(422, "workspace_full", "This workspace has reached its storage limit.");
-  }
+  const { next, state } = await nextWorkspaceState(snapshot.workspace, action, {
+    actor: member.displayName, actorId: member.userId,
+  }, (id) => getDocumentMetadata({ DB: db }, member.teamId, id));
   const params = membershipParams(member, roles);
   const predicate = membershipPredicate;
   const result = persisted

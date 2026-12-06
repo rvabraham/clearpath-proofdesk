@@ -1,6 +1,7 @@
 import { createDemoWorkspace, WorkflowError } from "../src/engine/index.mjs";
 import { ApiError, invalidRequest, json, readJson } from "./http.mjs";
 import { handleTeamWorkspace } from "./team-workspace.mjs";
+import { handleSingleWorkspace, SINGLE_WORKSPACE_ID } from "./single-workspace.mjs";
 import { handleAuth } from "./auth/index.mjs";
 import { AuthError, requireTeamMember, teamMembershipPredicate, teamMembershipParams } from "./auth/session.mjs";
 import { documentRoute, handleDocumentRequest, getDocumentMetadata } from "./documents/index.mjs";
@@ -72,9 +73,32 @@ function selection(url) {
   if (ids.length > 1 || modes.length > 1 || (ids.length && modes.length)) {
     throw invalidRequest("Select one team, or the public example.");
   }
-  if (ids.length && !teamPattern.test(ids[0])) throw invalidRequest("Provide a valid team ID.");
+  if (ids.length && (!teamPattern.test(ids[0]) || ids[0] === SINGLE_WORKSPACE_ID)) {
+    throw invalidRequest("Provide a valid team ID.");
+  }
   if (modes.length && modes[0] !== "sample") throw invalidRequest("Public workspace mode must be sample.");
   return ids[0];
+}
+
+async function singleWorkspaceRequest(request, env, url, documents) {
+  switch (url.pathname) {
+    case "/api/workspace/share":
+    case "/api/workspace/join":
+      throw new ApiError(404, "not_found", "This deployment does not use workspace links.");
+  }
+  const previews = url.searchParams.getAll("preview");
+  const modes = url.searchParams.getAll("mode");
+  const sample = request.method === "GET" && url.pathname === "/api/workspace"
+    && modes.length === 1 && modes[0] === "sample" && url.searchParams.size === 1;
+  const preview = documents && request.method === "GET" && previews.length === 1
+    && previews[0] === "1" && url.searchParams.size === 1;
+  if (sample) return json({ deploymentMode: "single", ...sampleSnapshot(null) });
+  if (url.searchParams.size && !preview) throw invalidRequest("This deployment uses one fixed shared workspace.");
+
+  const db = env.DB.withSession("first-primary");
+  if (documents) return await handleDocumentRequest(request, env, SINGLE_WORKSPACE_ID, { db, canUpload: true });
+  return await handleSingleWorkspace(request, db,
+    (id) => getDocumentMetadata({ DB: db, WORKSPACE_MODE: "single" }, SINGLE_WORKSPACE_ID, id));
 }
 
 export default {
@@ -93,10 +117,16 @@ export default {
       }
     }
     try {
+      const deploymentMode = env.WORKSPACE_MODE ?? "team";
+      if (deploymentMode !== "single" && deploymentMode !== "team") {
+        throw new ApiError(503, "workspace_mode_invalid", "Workspace deployment mode is not configured.");
+      }
+      if (deploymentMode === "single" && auth) throw new ApiError(404, "not_found", "This deployment does not use accounts.");
       const origin = request.headers.get("Origin");
       if (request.method !== "GET" && request.method !== "HEAD" && origin !== url.origin) {
         throw new ApiError(403, "origin_not_allowed", "Use the workspace from the same site.");
       }
+      if (deploymentMode === "single") return await singleWorkspaceRequest(request, env, url, documents);
       if (auth) return await handleAuth(request, env);
 
       const teamId = selection(url);

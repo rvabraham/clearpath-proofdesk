@@ -124,13 +124,13 @@ test('new affiliate intake accepts missing evidence but cannot be approved', () 
   assert.equal(audit.type, 'submitted');
   const campaign = byId(opened, audit.campaignId);
   assert.equal(campaign.owner, 'Taylor Lee');
-  assert.equal(campaign.reviewer, 'Maya Chen');
+  assert.equal(campaign.reviewer, '');
   assert.equal(getQueue(opened)[0].id, campaign.id);
   assert.deepEqual(getApprovalBlockers(getCurrentVersion(campaign)).map((f) => f.status), ['insufficient-evidence', 'insufficient-evidence']);
   assert.throws(() => submit(opened, 'approve', { note: 'Attempted bypass.' }, campaign.id), error('approval-blocked'));
   const second = applyAction(opened, { ...action, content: contents('6.08% APR') }, { now });
   assert.notEqual(second.audit.at(-1).campaignId, campaign.id);
-  assert.deepEqual(getApprovalBlockers(getCurrentVersion(byId(second, second.audit.at(-1).campaignId))), []);
+  assert.deepEqual(getApprovalBlockers(getCurrentVersion(byId(second, second.audit.at(-1).campaignId))).map((f) => f.status), ['insufficient-evidence']);
   assert.equal(createDemoWorkspace().campaigns.length, 3);
 });
 
@@ -152,10 +152,10 @@ test('new evidence is immutable, audited, and can only support a new submission'
   const evidence = {
     product: 'personal-loan', title: 'May partner pricing', reference: 'CG May supplement',
     issuedOn: '2026-05-01', effectiveOn: '2026-05-01', expiresOn: '2026-05-31',
-    facts: { apr: 8.49, termMonths: 36 },
+    facts: { apr: 8.49, termMonths: 36 }, sourceText: 'APR: 8.49%\nLoan term: 36 months',
   };
   assert.throws(() => submit(ws, 'add-evidence', { evidence: { ...evidence, expiresOn: '2026-04-30' } }, campaignId), error('invalid-input'));
-  assert.throws(() => submit(ws, 'add-evidence', { evidence: { ...evidence, facts: { apr: '8.49' } } }, campaignId), error('invalid-input'));
+  assert.throws(() => submit(ws, 'add-evidence', { evidence: { ...evidence, facts: { apr: '8.49' } } }, campaignId), error('invalid-evidence'));
   const added = submit(ws, 'add-evidence', { evidence }, campaignId);
   const audit = added.audit.at(-1);
   const sourceId = audit.evidenceId;
@@ -169,5 +169,6 @@ test('new evidence is immutable, audited, and can only support a new submission'
   const current = getCurrentVersion(byId(revised, campaignId));
   assert.deepEqual(diffVersions(prior, current), [{ field: 'evidenceIds', before: prior.evidenceIds, after: [sourceId] }]);
   assert.deepEqual(getApprovalBlockers(current), []);
-  assert.equal(submit(revised, 'approve', { note: 'Used current pricing and reviewed presentation.' }, campaignId).audit.at(-1).versionId, current.id);
+  assert.equal(submit(revised, 'approve', { note: 'Used current pricing and reviewed presentation.',
+    confirmedSourceIds: [sourceId], manualReviewNote: 'Reviewed offer context and eligibility.' }, campaignId).audit.at(-1).versionId, current.id);
 });

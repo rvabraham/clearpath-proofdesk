@@ -1,38 +1,53 @@
 # Proofdesk API
 
-Same-origin JSON at `/api/workspace`. The transport wraps, but does not duplicate, the shared domain contract in `docs/engine-contract.md`. All requests and persisted data are for synthetic demos only; the demo has no accounts or authenticated reviewer roles.
+The public example is read-only. Team workspaces start empty, are not listed publicly, and require an authorized passkey account session. Account and team membership are checked on each request. An actor name is a display label; the audit trail also stores the account's stable ID.
 
-| Method and path | Request | Success |
-| --- | --- | --- |
-| `GET /api/workspace` | None | `200 {revision, workspace}`. Loads this browser's workspace or creates a fresh, isolated demo when the session is absent or expired. |
-| `POST /api/workspace/actions` | `{revision, action}` | `200 {revision, workspace}` after applying one shared engine action. |
-| `POST /api/workspace/share` | No body | `200 {token}`. Creates an explicit, reusable demo access grant and replaces the previous grant. Browsers that have already joined stay connected. |
-| `POST /api/workspace/join` | `{token}` | `200 {revision, workspace}` and a fresh browser session for that demo. Does not need an existing demo session. If this browser already had a demo, this replaces its active session cookie. |
+## Workspace routes
 
-`workspace` is the complete engine workspace from `createDemoWorkspace()`, not an API-specific model. `action` is one engine action, including `create-campaign` for new synthetic intake. Send the reviewed version ID in actions that target a specific revision of a campaign. The server validates and applies the engine action to persisted state rather than accepting a replacement snapshot from the browser.
+| Method and path | Input and result |
+| --- | --- |
+| `GET /api/workspace?mode=sample` | Returns `{revision, workspace}` with fictional data. If a valid legacy sample cookie is present, its existing snapshot is returned. |
+| `GET /api/workspace?teamId=<uuid>` | Returns `{revision, workspace, team: {id, role}}` to a team member. Starts empty at revision 0. |
+| `POST /api/workspace/actions?teamId=<uuid>` | Sends `{revision, action}` and returns the next snapshot on success. |
+| `POST /api/workspace/join` | Sends a previously issued legacy `{token}`; returns the existing read-only example and legacy cookie. Does not authenticate or grant team membership. |
 
-Bootstrapping starts at `revision: 0`. The revision is a workspace-wide concurrency token, independent of campaign version IDs. Each successful action increments it by one. A stale write returns `409 {error: {code: "revision_conflict", message}, revision, workspace}` with the current snapshot. Replace the displayed snapshot and ask the actor to review/retry; do not replay automatically. Do not send concurrent bootstrap GETs or silently replace a rejected action. For safe read-after-write, re-read when opening/focusing a shared demo; no push transport is provided.
+With neither selector, a GET loads the public sample for older clients. Never send both selectors. Public actions and creation of new anonymous share links are disabled. Team workspaces are shared only through membership controls in `/api/auth/*`, never through sample links. Use `GET /api/auth/session` for the signed-in account and its teams.
 
-For sharing, build a URL such as `${window.location.origin}/#join=${token}` and label it **Anyone with this link can view and edit this demo**. Keep the token in the fragment, never a query string. On arrival, remove the token from browser history using `replaceState`, then POST it to the join endpoint. If a token is present, attempt join before the normal bootstrap. Do not treat a demo link or cookie as user identity or assign it production authorization semantics. Grants stop working when that demo's seven-day lifetime ends.
+`submitter` and `admin` can create campaigns, submit revisions, create sources, attach sources, and upload documents. `reviewer` and `admin` can add reviewer-authored annotations, request changes, and approve. All roles can read their team's workspace and documents. The server ignores any action-supplied actor and derives the display name, ID, role, and time. Workspace revisions are independent of campaign versions. A stale write returns `409` with `{error: {code: "revision_conflict", message}, revision, workspace, team}`; refresh and ask the user to check the latest version instead of automatically replaying. Requests use same-origin cookies and mutations require a matching `Origin`. Responses are not cacheable.
 
-Use same-origin `fetch` and `Content-Type: application/json` for actions/join. Sessions are held in opaque `HttpOnly`, `SameSite=Strict` cookies (also `Secure` on HTTPS); the client does not read or persist session secrets. POST requests reject a mismatched `Origin` when supplied. API responses are not cacheable.
+## Sources, originals, and exact versions
 
-Errors use `{error: {code, message}}` unless noted above. `400 invalid_request` indicates malformed input, `401 session_required` means bootstrap is required before actions/sharing, `404 invalid_share` means the grant does not exist, was replaced, or has expired, and `413 request_too_large` caps JSON bodies at 48 KiB. `422` means the engine rejected the action or the demo reached its 768 KiB storage limit. Server/storage failures return a generic `500 internal_error`.
+The [real-input engine contract](real-input-contract.md) documents full action arguments. Use `create-source` before a campaign, `add-evidence` to add from an open campaign (it does not alter its current version), or optional atomic `sources` when creating or revising a campaign. Send provenance, dates and plain source text after local paste/import preview. `expiresOn: null` means no stated expiry. Omitted `facts` uses parsed candidates; when provided, the server verifies it is an exact subset. The new source ID is in `audit[].evidenceId`.
 
-## Local integration check
+| Method and path | Input and result |
+| --- | --- |
+| `POST /api/workspace/documents?teamId=<uuid>` | Raw supported MIME bytes, URI-encoded file name in `X-Document-Name` and lowercase hex SHA-256 in `X-Document-SHA256`. Returns `201 {document: {id,name,mime,size,sha256},url}`. |
+| `GET /api/workspace/documents/<id>?teamId=<uuid>` | Original attachment; optional `preview=1` only for raster images. Does not issue a public URL. |
 
-From the repository root, build the frontend and start Wrangler:
+For a source original, send `evidence.documentId` and `evidence.checksum` (including source entries in optional atomic `sources`). For a creative original, send `content.creativeDocument: {documentId, checksum}` with new campaign or revision. The Worker verifies each tuple against canonical team-owned metadata. Omit `creativeDocument` on revision to remove the original; retain the same tuple to keep it. Previous versions retain their originals. Approval binds to the current exact version ID, including source confirmations, manual-review note and, if applicable, `creativeDocumentReviewed: true`. Match/diff UI should read the persisted version, not substitute a newly selected file.
+
+The private R2 bucket is optional pending provisioning. Upload/download returns `503` when it is not bound; authenticated teams can still paste a source excerpt. Do not suggest originals are durable unless the upload completed. The engine performs limited deterministic checks and human review, not a legal clearance.
+
+## Errors and limits
+
+- `400`: invalid selector, malformed JSON, or invalid attachment tuple.
+- `401`: missing or expired account session for team access.
+- `403`: account lacks membership or the role, action targets the read-only sample, or mutation origin is wrong.
+- `404`: invalid legacy share or inaccessible document.
+- `409`: stale workspace revision.
+- `413`: JSON exceeds 48 KiB or a file exceeds 10 MiB.
+- `422`: rejected engine action, foreign or nonmatching original tuple, document quota, or workspace snapshot exceeds 768 KiB.
+- `503`: private file storage is unavailable.
+
+## Local verification
+
+Use the Worker directly at `http://localhost:<port>`, not its production origin. Make a temporary copy of the Wrangler config with absolute entry, asset, and migration paths, and add a local `DOCUMENTS` R2 binding in that copy. Use a fresh local state directory for each run. Replace `$CONFIG`, `$STATE`, and `$FIXTURES` with scratch paths:
 
 ```sh
-npm run build
-npx --yes wrangler@4 d1 migrations apply DB --local
-npx --yes wrangler@4 dev --local --infer-origin-from-routes false
+npx --yes wrangler@4 d1 migrations apply DB --config "$CONFIG" --local --persist-to "$STATE"
+node worker/api-fixtures.mjs > "$FIXTURES"
+npx --yes wrangler@4 d1 execute DB --config "$CONFIG" --local --persist-to "$STATE" --file "$FIXTURES"
+npx --yes wrangler@4 dev --config "$CONFIG" --local --persist-to "$STATE" --infer-origin-from-routes false
 ```
 
-Then run this in another terminal:
-
-```sh
-PROOFDESK_TEST_URL=http://127.0.0.1:8787 node --test worker/api.test.mjs
-```
-
-The test creates synthetic demos and sends real HTTP requests. The `--infer-origin-from-routes false` flag prevents Wrangler from substituting the production hostname for the local origin. No remote resources or AI services are used by the test. The demo uses the engine's deterministic findings and never approves an action automatically.
+Then run `PROOFDESK_TEST_URL=http://localhost:8787 node --test worker/api.test.mjs`. Fixtures contain known test-only sessions. Never apply them to a shared or remote D1 database.

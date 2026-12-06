@@ -40,10 +40,25 @@ async function request(path = '', { method = 'GET', data, signal } = {}) {
   return result
 }
 
-export const loadWorkspace = (signal) => request('', { signal })
-export const sendAction = (revision, action) => request('/actions', { method: 'POST', data: { revision, action } })
-export const shareWorkspace = () => request('/share', { method: 'POST' })
+const modeSuffix = mode => mode === 'sample' ? '?mode=sample' : mode && mode !== 'private' ? `?${new URLSearchParams({ teamId: mode })}` : ''
+export const loadWorkspace = (signal, mode) => request(modeSuffix(mode), { signal })
+export const sendAction = (revision, action, mode) => request(`/actions${modeSuffix(mode)}`, { method: 'POST', data: { revision, action } })
+export const shareWorkspace = mode => request(`/share${modeSuffix(mode)}`, { method: 'POST' })
 export const joinWorkspace = (token) => request('/join', { method: 'POST', data: { token } })
+
+export function workspaceMode() {
+  const query = new URLSearchParams(window.location.search)
+  return query.get('mode') === 'sample' ? 'sample' : query.get('teamId') || 'private'
+}
+
+export function setWorkspaceMode(mode) {
+  const url = new URL(window.location.href)
+  url.searchParams.delete('mode')
+  url.searchParams.delete('teamId')
+  if (mode === 'sample') url.searchParams.set('mode', 'sample')
+  else if (mode !== 'private') url.searchParams.set('teamId', mode)
+  window.history.replaceState(window.history.state, '', url)
+}
 
 export function consumeJoinToken(location = window.location, history = window.history) {
   const hash = new URLSearchParams(location.hash.slice(1))

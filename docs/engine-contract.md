@@ -1,5 +1,7 @@
 # Proofdesk engine contract
 
+For the current private-workspace input, attachment and approval contract, see [real-input-contract.md](real-input-contract.md). The notes below also describe the original fictional walkthrough and older schema-v1 snapshots.
+
 `src/engine/index.mjs` is a dependency-free ES module shared by browser and Cloudflare. All data is JSON serializable. The engine never stores data or makes network requests. Persist one complete workspace per demo; mutations should be serialized or written using a compare-and-set against `workspace.revision`. Demo dates are fictional.
 
 ## State
